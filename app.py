@@ -944,20 +944,19 @@ elif page == "About Project":
 
 st.divider()
 
-st.markdown("""
+st.markdown(
+    """
 <div style="text-align:center; padding:12px;">
-
-    <div style="color:#20D6C2;font-weight:800;letter-spacing:2px;">
-    THE INVISIBLE DEFECT
-    </div>
-
-    <div style="color:#8299AD;font-size:12px;margin-top:6px;">
-    CNN-BASED SEMICONDUCTOR WAFER MAP CLASSIFICATION
-    </div>
-
-    <div style="color:#536B80;font-size:11px;margin-top:5px;">
-    AI • DEEP LEARNING • DEFECT INTELLIGENCE
-    </div>
-
+<div style="color:#20D6C2;font-weight:800;letter-spacing:2px;">
+THE INVISIBLE DEFECT
 </div>
-""", unsafe_allow_html=True)
+<div style="color:#8299AD;font-size:12px;margin-top:6px;">
+CNN-BASED SEMICONDUCTOR WAFER MAP CLASSIFICATION
+</div>
+<div style="color:#536B80;font-size:11px;margin-top:5px;">
+AI • DEEP LEARNING • DEFECT INTELLIGENCE
+</div>
+</div>
+""",
+    unsafe_allow_html=True
+)
