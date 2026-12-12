@@ -3,6 +3,9 @@ __pycache__/
 .venv/
 venv/
 datasets/
+!datasets/
+!datasets/processed/
+!datasets/processed/wafer_split.npz
 *.pkl
 *.npz
 app.py.txt
