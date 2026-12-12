@@ -1,0 +1,6 @@
+streamlit==1.68.0
+torch
+numpy==1.26.4
+matplotlib
+pandas
+Pillow
