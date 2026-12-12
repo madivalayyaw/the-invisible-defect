@@ -1,22 +1,37 @@
 
+import os
+import sys
+import hashlib
+from datetime import datetime
+
 import streamlit as st
 import torch
 import numpy as np
-import matplotlib.pyplot as plt
 import pandas as pd
-from PIL import Image
-import sys
-import os
-from datetime import datetime
+import matplotlib.pyplot as plt
 
-# --------------------------------------------------
+from PIL import Image
+
+# ==================================================
 # PROJECT CONFIGURATION
-# --------------------------------------------------
+# ==================================================
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(BASE_DIR)
 
 from models.wafer_cnn import WaferCNN
+
+CLASSES_FALLBACK = [
+    "Center", "Donut", "Edge-Loc", "Edge-Ring",
+    "Loc", "Near-full", "Random", "Scratch", "none"
+]
+
+TARGET_SIZE = (64, 64)
+MIN_INPUT_DIMENSION = 8
+MAX_INPUT_DIMENSION = 4096
+
+TEST_ACCURACY = "94.97%"
+TEST_SAMPLES = "25,943"
 
 st.set_page_config(
     page_title="The Invisible Defect | AI Lab",
@@ -25,9 +40,9 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# --------------------------------------------------
-# PREMIUM DASHBOARD DESIGN
-# --------------------------------------------------
+# ==================================================
+# THEME
+# ==================================================
 
 st.markdown("""
 <style>
@@ -38,7 +53,9 @@ html, body, [class*="css"] {
 }
 
 .stApp {
-    background: linear-gradient(135deg, #071426 0%, #0A192B 55%, #0D2035 100%);
+    background: linear-gradient(
+        135deg, #071426 0%, #0A192B 55%, #0D2035 100%
+    );
     color: #EAF2FA;
 }
 
@@ -57,97 +74,31 @@ html, body, [class*="css"] {
     max-width: 1450px;
 }
 
-.hero {
-    background: linear-gradient(110deg, #102A43, #0D2035);
-    border: 1px solid #21445E;
-    border-radius: 20px;
-    padding: 30px;
-    margin-bottom: 24px;
-    box-shadow: 0 12px 35px rgba(0,0,0,0.22);
+h1, h2, h3, h4 {
+    color: #FFFFFF !important;
 }
 
-.hero-tag {
-    color: #20D6C2;
-    font-size: 12px;
-    font-weight: 800;
-    letter-spacing: 3px;
+p, label, li {
+    color: #DCEAF5;
 }
 
-.hero-title {
-    color: #FFFFFF;
-    font-size: 34px;
-    font-weight: 800;
-    margin: 10px 0 5px 0;
-}
-
-.hero-subtitle {
-    color: #A9BED1;
-    font-size: 15px;
-}
-
-.section-title {
-    color: #FFFFFF;
-    font-size: 22px;
-    font-weight: 700;
-    margin-top: 15px;
-}
-
-.metric-card {
+div[data-testid="stMetric"] {
     background: #10243B;
     border: 1px solid #24415B;
-    border-radius: 15px;
-    padding: 20px;
-    min-height: 112px;
+    border-radius: 14px;
+    padding: 18px;
 }
 
-.metric-label {
-    color: #A9BED1;
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 1px;
+div[data-testid="stMetric"] label {
+    color: #A9BED1 !important;
 }
 
-.metric-value {
-    color: #20D6C2;
-    font-size: 29px;
-    font-weight: 800;
-    margin-top: 8px;
-}
-
-.info-card {
-    background: #10243B;
-    border: 1px solid #24415B;
-    border-radius: 15px;
-    padding: 20px;
-}
-
-.result-card {
-    background: linear-gradient(135deg, #103A45, #10243B);
-    border: 1px solid #20AFA5;
-    border-radius: 16px;
-    padding: 22px;
-}
-
-.result-label {
-    color: #A9BED1;
-    font-size: 12px;
-    letter-spacing: 1px;
-}
-
-.result-value {
-    color: #20D6C2;
-    font-size: 30px;
-    font-weight: 800;
-    margin-top: 7px;
-}
-
-.small-muted {
-    color: #9BB0C4;
-    font-size: 13px;
+div[data-testid="stMetric"] [data-testid="stMetricValue"] {
+    color: #20D6C2 !important;
 }
 
 div.stButton > button {
-    background: linear-gradient(90deg, #20D6C2, #00A6FF);
+    background: linear-gradient(90deg, #00A6FF, #20D6C2);
     color: #071426;
     border: none;
     border-radius: 10px;
@@ -157,28 +108,27 @@ div.stButton > button {
 }
 
 div.stButton > button:hover {
+    filter: brightness(1.1);
     color: #071426;
-    border: 1px solid #FFFFFF;
-    filter: brightness(1.08);
 }
 
 .stProgress > div > div > div > div {
     background-color: #20D6C2;
 }
 
-div[data-testid="stMetric"] {
+hr {
+    border-color: #24415B;
+}
+
+[data-testid="stFileUploader"] {
     background: #10243B;
-    border: 1px solid #24415B;
+    border: 1px dashed #20D6C2;
     border-radius: 12px;
     padding: 15px;
 }
 
-div[data-testid="stMetric"] label {
-    color: #A9BED1;
-}
-
-hr {
-    border-color: #24415B;
+div[data-testid="stRadio"] label {
+    color: #DCEAF5;
 }
 
 footer {
@@ -188,9 +138,9 @@ footer {
 """, unsafe_allow_html=True)
 
 
-# --------------------------------------------------
+# ==================================================
 # MODEL LOADING
-# --------------------------------------------------
+# ==================================================
 
 @st.cache_resource
 def load_model():
@@ -210,44 +160,212 @@ def load_model():
         weights_only=False
     )
 
-    classes = checkpoint["classes"]
+    classes = list(
+        checkpoint.get("classes", CLASSES_FALLBACK)
+    )
 
-    model = WaferCNN(num_classes=len(classes))
-    model.load_state_dict(checkpoint["model_state_dict"])
+    if len(classes) != 9:
+        raise ValueError(
+            f"Expected 9 classes, found {len(classes)}."
+        )
+
+    model = WaferCNN(num_classes=9)
+
+    model.load_state_dict(
+        checkpoint["model_state_dict"]
+    )
+
     model.eval()
 
     return model, classes
 
 
+# ==================================================
+# PREPROCESSING
+# ==================================================
+
+def preprocess_wafer_array(wafer):
+
+    wafer = np.asarray(wafer)
+
+    # Accept H x W, H x W x 1, or 1 x H x W
+
+    if wafer.ndim == 3:
+
+        if wafer.shape[-1] == 1:
+            wafer = wafer[:, :, 0]
+
+        elif wafer.shape[0] == 1:
+            wafer = wafer[0]
+
+        else:
+            raise ValueError(
+                "Only single-channel grayscale wafer maps are accepted."
+            )
+
+    if wafer.ndim != 2:
+        raise ValueError(
+            "Invalid input. Expected a 2D grayscale wafer map."
+        )
+
+    height, width = wafer.shape
+
+    if not (
+        MIN_INPUT_DIMENSION <= height <= MAX_INPUT_DIMENSION
+        and MIN_INPUT_DIMENSION <= width <= MAX_INPUT_DIMENSION
+    ):
+        raise ValueError(
+            f"Invalid image dimensions: {height} x {width}. "
+            f"Allowed dimensions: {MIN_INPUT_DIMENSION} to "
+            f"{MAX_INPUT_DIMENSION} pixels."
+        )
+
+    if not np.issubdtype(wafer.dtype, np.number):
+        raise ValueError("Image contains non-numeric values.")
+
+    if not np.isfinite(wafer).all():
+        raise ValueError("Image contains invalid pixel values.")
+
+    if not np.isin(wafer, [0, 1, 2]).all():
+        raise ValueError(
+            "Invalid pixel encoding. Only values 0, 1 and 2 are accepted."
+        )
+
+    encoded = wafer.astype(np.uint8)
+
+    if not np.any(encoded):
+        raise ValueError(
+            "The uploaded wafer map is empty."
+        )
+
+    # Nearest-neighbor preserves categorical pixel values.
+
+    image = Image.fromarray(encoded)
+
+    image = image.resize(
+        TARGET_SIZE,
+        Image.Resampling.NEAREST
+    )
+
+    processed = np.asarray(
+        image,
+        dtype=np.uint8
+    )
+
+    if not np.isin(processed, [0, 1, 2]).all():
+        raise ValueError(
+            "Preprocessing produced invalid pixel values."
+        )
+
+    return processed
+
+
+def load_encoded_wafer_png(uploaded_file):
+
+    uploaded_file.seek(0)
+
+    image = Image.open(uploaded_file)
+
+    if image.format != "PNG":
+        raise ValueError("Only PNG files are accepted.")
+
+    if image.mode not in ("L", "I", "I;16", "I;16L", "I;16B"):
+        raise ValueError(
+            "Only single-channel grayscale categorical PNG images "
+            "are accepted. RGB/RGBA photos are not supported."
+        )
+
+    original_size = image.size
+
+    array = np.asarray(image)
+
+    processed = preprocess_wafer_array(array)
+
+    return processed, original_size
+
+
+# ==================================================
+# PREDICTION
+# ==================================================
+
 def predict_wafer(wafer, model, classes):
 
-    tensor = torch.from_numpy(
-        wafer.copy()
-    ).float().unsqueeze(0).unsqueeze(0) / 2.0
+    wafer = np.asarray(wafer)
 
-    with torch.no_grad():
+    if wafer.shape != TARGET_SIZE:
+        raise ValueError(
+            "Prediction input must already be preprocessed to 64 x 64."
+        )
+
+    if not np.isin(wafer, [0, 1, 2]).all():
+        raise ValueError(
+            "Prediction input contains invalid pixel values."
+        )
+
+    tensor = torch.from_numpy(
+        wafer.astype(np.float32).copy()
+    ).unsqueeze(0).unsqueeze(0)
+
+    tensor = tensor / 2.0
+
+    with torch.inference_mode():
+
         output = model(tensor)
+
+        if output.shape != (1, len(classes)):
+            raise ValueError(
+                "CNN output shape does not match the class count."
+            )
+
         probabilities = torch.softmax(output, dim=1)
-        confidence, predicted = torch.max(probabilities, 1)
+
+        confidence, predicted = torch.max(
+            probabilities, dim=1
+        )
+
+    probability_values = probabilities[0].cpu().numpy()
+
+    class_probabilities = {
+        classes[i]: float(probability_values[i] * 100)
+        for i in range(len(classes))
+    }
+
+    prediction = classes[predicted.item()]
+
+    confidence_value = float(confidence.item() * 100)
 
     return (
-        str(classes[predicted.item()]),
-        float(confidence.item() * 100)
+        prediction,
+        confidence_value,
+        class_probabilities
     )
 
 
-# --------------------------------------------------
-# SESSION HISTORY
-# --------------------------------------------------
+# ==================================================
+# SESSION STATE
+# ==================================================
 
 if "history" not in st.session_state:
     st.session_state.history = []
 
+if "last_result" not in st.session_state:
+    st.session_state.last_result = None
 
-def save_history(source, prediction, confidence, actual=None):
+if "active_input_id" not in st.session_state:
+    st.session_state.active_input_id = None
+
+
+def save_history(
+    source,
+    prediction,
+    confidence,
+    actual=None
+):
 
     st.session_state.history.insert(0, {
-        "Time": datetime.now().strftime("%d-%m-%Y %H:%M:%S"),
+        "Time": datetime.now().strftime(
+            "%d-%m-%Y %H:%M:%S"
+        ),
         "Source": source,
         "Predicted Defect": prediction,
         "Confidence": f"{confidence:.2f}%",
@@ -255,14 +373,155 @@ def save_history(source, prediction, confidence, actual=None):
     })
 
 
-# --------------------------------------------------
+def activate_input(input_id):
+
+    if st.session_state.active_input_id != input_id:
+
+        st.session_state.active_input_id = input_id
+
+        st.session_state.last_result = None
+
+
+# ==================================================
+# RESULT DISPLAY
+# ==================================================
+
+def show_prediction_result(
+    wafer,
+    prediction,
+    confidence,
+    class_probabilities,
+    actual=None
+):
+
+    st.markdown("### Analysis Result")
+
+    image_col, result_col = st.columns(2)
+
+    with image_col:
+
+        st.markdown("**PREPROCESSED WAFER MAP**")
+
+        fig, ax = plt.subplots(figsize=(4, 4))
+
+        fig.patch.set_facecolor("#10243B")
+        ax.set_facecolor("#10243B")
+
+        ax.imshow(
+            wafer,
+            cmap="viridis",
+            interpolation="nearest",
+            vmin=0,
+            vmax=2
+        )
+
+        ax.axis("off")
+
+        st.pyplot(fig)
+        plt.close(fig)
+
+    with result_col:
+
+        st.markdown("**CNN PREDICTION**")
+
+        st.metric("Predicted Defect", prediction)
+
+        st.metric(
+            "Model Confidence",
+            f"{confidence:.2f}%"
+        )
+
+        st.progress(
+            min(max(confidence / 100, 0), 1)
+        )
+
+        if actual is not None:
+
+            st.write(f"Actual class: **{actual}**")
+
+            if prediction == actual:
+                st.success(
+                    "Prediction matches the actual label."
+                )
+            else:
+                st.warning(
+                    "Prediction does not match the actual label."
+                )
+
+    st.divider()
+
+    st.markdown("### Class Probability Distribution")
+
+    probability_df = pd.DataFrame({
+        "Defect Class": list(class_probabilities.keys()),
+        "Probability (%)": list(class_probabilities.values())
+    })
+
+    probability_df = probability_df.sort_values(
+        "Probability (%)",
+        ascending=False
+    )
+
+    st.dataframe(
+        probability_df,
+        use_container_width=True,
+        hide_index=True
+    )
+
+    fig, ax = plt.subplots(figsize=(10, 4))
+
+    fig.patch.set_facecolor("#10243B")
+    ax.set_facecolor("#10243B")
+
+    ax.bar(
+        probability_df["Defect Class"],
+        probability_df["Probability (%)"]
+    )
+
+    ax.set_ylabel("Probability (%)", color="white")
+    ax.set_ylim(0, 105)
+
+    ax.tick_params(
+        axis="x",
+        colors="white",
+        rotation=30
+    )
+
+    ax.tick_params(axis="y", colors="white")
+
+    ax.spines["bottom"].set_color("#52677A")
+    ax.spines["left"].set_color("#52677A")
+
+    ax.grid(axis="y", alpha=0.2)
+
+    st.pyplot(fig)
+    plt.close(fig)
+
+
+# ==================================================
+# LOAD MODEL
+# ==================================================
+
+try:
+
+    model, classes = load_model()
+
+except Exception as error:
+
+    st.error(f"Unable to load CNN model: {error}")
+    st.stop()
+
+
+# ==================================================
 # SIDEBAR
-# --------------------------------------------------
+# ==================================================
 
 with st.sidebar:
 
     st.markdown("## 🔬 THE INVISIBLE DEFECT")
+
     st.caption("AI SEMICONDUCTOR INTELLIGENCE")
+
     st.divider()
 
     page = st.radio(
@@ -279,47 +538,33 @@ with st.sidebar:
     st.divider()
 
     st.markdown("### MODEL STATUS")
+
     st.success("CNN Model Loaded")
 
-    st.markdown("""
-    <div class="small-muted">
-    Architecture: CNN<br>
-    Input: 64 × 64<br>
-    Image: Grayscale<br>
-    Classes: 9<br>
-    Framework: PyTorch
-    </div>
-    """, unsafe_allow_html=True)
+    st.write("Architecture: CNN")
+    st.write("Input: 64 × 64")
+    st.write("Image: Grayscale")
+    st.write(f"Classes: {len(classes)}")
+    st.write("Framework: PyTorch")
 
     st.divider()
+
     st.caption("THE INVISIBLE DEFECT | 2026")
 
 
-# --------------------------------------------------
-# LOAD MODEL
-# --------------------------------------------------
-
-try:
-    model, classes = load_model()
-
-except Exception as error:
-    st.error(f"Unable to load CNN model: {error}")
-    st.stop()
-
-
-# --------------------------------------------------
+# ==================================================
 # COMMON HEADER
-# --------------------------------------------------
+# ==================================================
 
-st.markdown("""
-<div class="hero">
-    <div class="hero-tag">AI-POWERED SEMICONDUCTOR ANALYSIS</div>
-    <div class="hero-title">THE INVISIBLE DEFECT</div>
-    <div class="hero-subtitle">
-        Intelligent wafer map classification and defect analysis platform
-    </div>
-</div>
-""", unsafe_allow_html=True)
+st.markdown("### AI-POWERED SEMICONDUCTOR ANALYSIS")
+
+st.title("🔬 THE INVISIBLE DEFECT")
+
+st.caption(
+    "Intelligent wafer map classification and defect analysis platform"
+)
+
+st.divider()
 
 
 # ==================================================
@@ -328,92 +573,80 @@ st.markdown("""
 
 if page == "Overview":
 
-    st.markdown(
-        '<div class="section-title">System Overview</div>',
-        unsafe_allow_html=True
+    st.header("System Overview")
+
+    st.caption(
+        "Your semiconductor wafer intelligence at a glance."
     )
 
-    st.caption("Your semiconductor wafer intelligence at a glance.")
+    col1, col2, col3, col4 = st.columns(4)
 
-    cols = st.columns(4)
+    col1.metric("TEST ACCURACY", TEST_ACCURACY)
+    col2.metric("DEFECT CLASSES", "09")
+    col3.metric("TEST SAMPLES", TEST_SAMPLES)
+    col4.metric("INPUT SIZE", "64 × 64")
 
-    metrics = [
-        ("TEST ACCURACY", "94.97%"),
-        ("DEFECT CLASSES", "09"),
-        ("TEST SAMPLES", "25,943"),
-        ("INPUT SIZE", "64 × 64")
-    ]
-
-    for col, (label, value) in zip(cols, metrics):
-
-        with col:
-            st.markdown(f"""
-            <div class="metric-card">
-                <div class="metric-label">{label}</div>
-                <div class="metric-value">{value}</div>
-            </div>
-            """, unsafe_allow_html=True)
-
-    st.markdown("")
+    st.divider()
 
     left, right = st.columns([1.3, 1])
 
     with left:
 
-        st.markdown(
-            '<div class="section-title">What This System Does</div>',
-            unsafe_allow_html=True
-        )
+        st.subheader("What This System Does")
 
-        st.markdown("""
-        <div class="info-card">
-            <h4 style="color:#20D6C2;">01 · Wafer Map Input</h4>
-            <p class="small-muted">
-            Accepts a dataset sample or a validated 64 × 64 PNG wafer map.
-            </p>
+        with st.container(border=True):
 
-            <h4 style="color:#20D6C2;">02 · CNN Analysis</h4>
-            <p class="small-muted">
-            Processes wafer patterns through the trained convolutional neural network.
-            </p>
+            st.markdown("#### 01 · Wafer Map Input")
 
-            <h4 style="color:#20D6C2;">03 · Defect Classification</h4>
-            <p class="small-muted">
-            Predicts one of nine wafer map categories and calculates model confidence.
-            </p>
+            st.write(
+                "Accepts a test dataset sample or a validated "
+                "single-channel categorical PNG wafer map."
+            )
 
-            <h4 style="color:#20D6C2;">04 · Result Visualization</h4>
-            <p class="small-muted">
-            Displays the predicted class, confidence and available evaluation results.
-            </p>
-        </div>
-        """, unsafe_allow_html=True)
+            st.divider()
+
+            st.markdown("#### 02 · CNN Analysis")
+
+            st.write(
+                "Processes wafer patterns through the "
+                "trained convolutional neural network."
+            )
+
+            st.divider()
+
+            st.markdown("#### 03 · Defect Classification")
+
+            st.write(
+                "Predicts one of nine wafer map categories "
+                "and calculates model confidence."
+            )
+
+            st.divider()
+
+            st.markdown("#### 04 · Result Visualization")
+
+            st.write(
+                "Displays the predicted class, confidence "
+                "and class probability distribution."
+            )
 
     with right:
 
-        st.markdown(
-            '<div class="section-title">Supported Classes</div>',
-            unsafe_allow_html=True
-        )
+        st.subheader("Supported Classes")
 
-        for i, defect in enumerate(classes, start=1):
+        with st.container(border=True):
 
-            st.markdown(f"""
-            <div style="
-                background:#10243B;
-                border:1px solid #24415B;
-                border-radius:9px;
-                padding:9px 13px;
-                margin-bottom:7px;
-                color:#DCEAF5;">
-                <span style="color:#20D6C2;font-weight:800;">{i:02d}</span>
-                &nbsp;&nbsp; {defect}
-            </div>
-            """, unsafe_allow_html=True)
+            for i, defect in enumerate(classes, start=1):
+
+                st.markdown(f"**{i:02d}**　{defect}")
+
+                if i != len(classes):
+                    st.divider()
 
     st.info(
-        "Model evaluation accuracy: 94.97% on the independent "
-        "WM-811K test dataset. Results on individual images may vary."
+        "Model evaluation accuracy: 94.97% on the "
+        "independent WM-811K test dataset. "
+        "Results on individual images may vary."
     )
 
 
@@ -423,10 +656,7 @@ if page == "Overview":
 
 elif page == "AI Prediction Lab":
 
-    st.markdown(
-        '<div class="section-title">AI Prediction Workspace</div>',
-        unsafe_allow_html=True
-    )
+    st.header("AI Prediction Workspace")
 
     st.caption(
         "Analyze wafer maps using the trained CNN classification model."
@@ -434,7 +664,10 @@ elif page == "AI Prediction Lab":
 
     method = st.radio(
         "SELECT INPUT METHOD",
-        ["Test Dataset Sample", "Upload Wafer Map Image"],
+        [
+            "Test Dataset Sample",
+            "Upload Wafer Map Image"
+        ],
         horizontal=True
     )
 
@@ -451,9 +684,9 @@ elif page == "AI Prediction Lab":
             "wafer_split.npz"
         )
 
-        # CLOUD DATASET AVAILABILITY CHECK
-
         if not os.path.exists(data_path):
+
+            activate_input("dataset_unavailable")
 
             st.warning(
                 "Test dataset is not available on the cloud server."
@@ -468,22 +701,20 @@ elif page == "AI Prediction Lab":
 
             try:
 
-                data = np.load(data_path)
+                with np.load(data_path) as data:
 
-                X_test = data["X_test"]
-                y_test = data["y_test"]
+                    X_test = data["X_test"]
+                    y_test = data["y_test"]
 
                 if len(X_test) == 0:
+
+                    activate_input("empty_dataset")
+
                     st.warning("No test samples are available.")
 
                 else:
 
-                    st.markdown(
-                        '<div class="info-card">',
-                        unsafe_allow_html=True
-                    )
-
-                    st.write("**Dataset Sample Analysis**")
+                    st.subheader("Dataset Sample Analysis")
 
                     st.caption(
                         f"Available test samples: {len(X_test):,}"
@@ -497,100 +728,76 @@ elif page == "AI Prediction Lab":
                         step=1
                     )
 
-                    wafer = X_test[int(index)]
+                    index = int(index)
 
-                    actual = str(
-                        classes[int(y_test[int(index)])]
+                    input_id = f"dataset_{index}"
+
+                    activate_input(input_id)
+
+                    raw_wafer = X_test[index]
+
+                    wafer = preprocess_wafer_array(raw_wafer)
+
+                    label = np.asarray(y_test[index])
+
+                    if label.ndim > 0 and label.size > 1:
+                        label = int(np.argmax(label))
+                    else:
+                        label = int(label.item())
+
+                    if not 0 <= label < len(classes):
+                        raise ValueError(
+                            "Dataset label is outside the valid class range."
+                        )
+
+                    actual = classes[label]
+
+                    st.markdown(
+                        f"**Selected sample:** #{index}"
                     )
-
-                    st.markdown("</div>", unsafe_allow_html=True)
 
                     if st.button(
                         "⚡ ANALYZE WAFER MAP",
-                        type="primary"
+                        type="primary",
+                        key="dataset_analyze"
                     ):
 
-                        prediction, confidence = predict_wafer(
-                            wafer, model, classes
+                        prediction, confidence, probabilities = predict_wafer(
+                            wafer,
+                            model,
+                            classes
                         )
 
+                        st.session_state.last_result = {
+                            "input_id": input_id,
+                            "wafer": wafer.copy(),
+                            "prediction": prediction,
+                            "confidence": confidence,
+                            "probabilities": probabilities,
+                            "actual": actual
+                        }
+
                         save_history(
-                            f"Dataset sample #{int(index)}",
+                            f"Dataset sample #{index}",
                             prediction,
                             confidence,
                             actual
                         )
 
-                        st.markdown("### Analysis Result")
+                    result = st.session_state.last_result
 
-                        image_col, result_col = st.columns([1, 1])
+                    if (
+                        result is not None
+                        and result["input_id"] == input_id
+                    ):
 
-                        with image_col:
-
-                            st.markdown("**INPUT WAFER MAP**")
-
-                            fig, ax = plt.subplots(figsize=(5, 5))
-
-                            fig.patch.set_facecolor("#10243B")
-                            ax.set_facecolor("#10243B")
-
-                            ax.imshow(
-                                wafer,
-                                cmap="viridis",
-                                interpolation="nearest"
-                            )
-
-                            ax.axis("off")
-
-                            st.pyplot(
-                                fig,
-                                use_container_width=True
-                            )
-
-                            plt.close(fig)
-
-                        with result_col:
-
-                            st.markdown("**CNN PREDICTION**")
-
-                            st.markdown(f"""
-                            <div class="result-card">
-                                <div class="result-label">
-                                PREDICTED DEFECT
-                                </div>
-
-                                <div class="result-value">
-                                {prediction}
-                                </div>
-
-                                <br>
-
-                                <div class="result-label">
-                                MODEL CONFIDENCE
-                                </div>
-
-                                <div class="result-value">
-                                {confidence:.2f}%
-                                </div>
-                            </div>
-                            """, unsafe_allow_html=True)
-
-                            st.progress(
-                                min(max(confidence / 100, 0.0), 1.0)
-                            )
-
-                            st.write(
-                                f"Actual class: **{actual}**"
-                            )
-
-                            if prediction == actual:
-                                st.success(
-                                    "✓ Prediction matches the actual label."
-                                )
-                            else:
-                                st.warning(
-                                    "Prediction does not match the actual label."
-                                )
+                        show_prediction_result(
+                            result["wafer"],
+                            result["prediction"],
+                            result["confidence"],
+                            result["probabilities"],
+                            result["actual"]
+                        )
 
             except Exception as error:
 
@@ -604,16 +811,14 @@ elif page == "AI Prediction Lab":
 
     else:
 
-        st.markdown("""
-        <div class="info-card">
-            <h4 style="color:#20D6C2;">Upload Wafer Map</h4>
+        st.subheader("Upload Wafer Map")
 
-            <p class="small-muted">
-            Upload a 64 × 64 grayscale PNG with original dataset
-            pixel values 0, 1 and 2.
-            </p>
-        </div>
-        """, unsafe_allow_html=True)
+        st.write(
+            "Upload a single-channel grayscale categorical PNG "
+            "with original pixel values 0, 1 and 2. "
+            "Different valid resolutions are automatically resized "
+            "to 64 × 64."
+        )
 
         uploaded_file = st.file_uploader(
             "Choose wafer map PNG",
@@ -621,21 +826,41 @@ elif page == "AI Prediction Lab":
             key="wafer_upload"
         )
 
-        if uploaded_file is not None:
+        if uploaded_file is None:
+
+            activate_input("no_upload")
+
+            st.info("Upload a valid wafer map PNG to begin.")
+
+        else:
+
+            file_bytes = uploaded_file.getvalue()
+
+            file_hash = hashlib.sha256(
+                file_bytes
+            ).hexdigest()
+
+            input_id = f"upload_{file_hash}"
+
+            activate_input(input_id)
 
             try:
 
-                image = Image.open(uploaded_file).convert("L")
+                uploaded_file.seek(0)
 
-                image_col, info_col = st.columns([1, 1])
+                wafer, original_size = load_encoded_wafer_png(
+                    uploaded_file
+                )
+
+                image_col, info_col = st.columns(2)
 
                 with image_col:
 
                     st.markdown("**UPLOADED WAFER MAP**")
 
                     st.image(
-                        image,
-                        caption="Input wafer map",
+                        wafer,
+                        caption="Preprocessed 64 × 64 wafer map",
                         width=300
                     )
 
@@ -643,89 +868,64 @@ elif page == "AI Prediction Lab":
 
                     st.markdown("**IMAGE VALIDATION**")
 
-                    if image.size != (64, 64):
+                    st.success("Image validation successful!")
 
-                        st.error(
-                            f"Invalid image size: {image.size}. "
-                            "Required: 64 × 64 pixels."
-                        )
+                    st.write(
+                        f"Original dimensions: **{original_size[0]} × "
+                        f"{original_size[1]}**"
+                    )
 
-                    else:
+                    st.write("Processed dimensions: **64 × 64**")
 
-                        wafer = np.array(image)
+                    st.write("Pixel encoding: **0, 1, 2**")
 
-                        unique_values = np.unique(wafer)
+                    st.write("Resize method: **Nearest Neighbor**")
 
-                        if not np.isin(
-                            unique_values, [0, 1, 2]
-                        ).all():
+                if st.button(
+                    "⚡ PREDICT UPLOADED WAFER",
+                    type="primary",
+                    key="upload_analyze"
+                ):
 
-                            st.error(
-                                "Invalid pixel encoding. "
-                                "Only pixel values 0, 1 and 2 are accepted."
-                            )
+                    prediction, confidence, probabilities = predict_wafer(
+                        wafer,
+                        model,
+                        classes
+                    )
 
-                        else:
+                    st.session_state.last_result = {
+                        "input_id": input_id,
+                        "wafer": wafer.copy(),
+                        "prediction": prediction,
+                        "confidence": confidence,
+                        "probabilities": probabilities,
+                        "actual": None
+                    }
 
-                            st.success(
-                                "Image validation successful!"
-                            )
+                    save_history(
+                        uploaded_file.name,
+                        prediction,
+                        confidence
+                    )
 
-                            st.write("Image dimensions: **64 × 64**")
-                            st.write("Pixel encoding: **Valid**")
+                result = st.session_state.last_result
 
-                            if st.button(
-                                "⚡ PREDICT UPLOADED WAFER",
-                                type="primary"
-                            ):
+                if (
+                    result is not None
+                    and result["input_id"] == input_id
+                ):
 
-                                prediction, confidence = predict_wafer(
-                                    wafer, model, classes
-                                )
-
-                                save_history(
-                                    uploaded_file.name,
-                                    prediction,
-                                    confidence
-                                )
-
-                                st.markdown("### Prediction Result")
-
-                                st.markdown(f"""
-                                <div class="result-card">
-                                    <div class="result-label">
-                                    DETECTED WAFER CLASS
-                                    </div>
-
-                                    <div class="result-value">
-                                    {prediction}
-                                    </div>
-
-                                    <br>
-
-                                    <div class="result-label">
-                                    MODEL CONFIDENCE
-                                    </div>
-
-                                    <div class="result-value">
-                                    {confidence:.2f}%
-                                    </div>
-                                </div>
-                                """, unsafe_allow_html=True)
-
-                                st.progress(
-                                    min(max(confidence / 100, 0.0), 1.0)
-                                )
-
-                                st.success(
-                                    "Prediction completed successfully!"
-                                )
+                    show_prediction_result(
+                        result["wafer"],
+                        result["prediction"],
+                        result["confidence"],
+                        result["probabilities"],
+                        result["actual"]
+                    )
 
             except Exception as error:
 
-                st.error(
-                    f"Unable to process image: {error}"
-                )
+                st.error(f"Unable to process image: {error}")
 
 
 # ==================================================
@@ -734,10 +934,7 @@ elif page == "AI Prediction Lab":
 
 elif page == "Model Performance":
 
-    st.markdown(
-        '<div class="section-title">Model Performance Analytics</div>',
-        unsafe_allow_html=True
-    )
+    st.header("Model Performance Analytics")
 
     st.caption(
         "Evaluation results from the trained CNN model."
@@ -749,35 +946,31 @@ elif page == "Model Performance":
     col2.metric("Macro F1-Score", "0.80")
     col3.metric("Weighted F1-Score", "0.95")
 
-    st.markdown("### Classification Report")
+    st.divider()
+
+    st.subheader("Classification Report")
 
     report = pd.DataFrame({
         "Defect Class": [
-            "Center",
-            "Donut",
-            "Edge-Loc",
-            "Edge-Ring",
-            "Loc",
-            "Near-full",
-            "Random",
-            "Scratch",
-            "none"
+            "Center", "Donut", "Edge-Loc", "Edge-Ring",
+            "Loc", "Near-full", "Random", "Scratch", "none"
         ],
-
         "Precision": [
             0.80, 0.80, 0.66, 0.95, 0.58,
             0.91, 0.74, 0.31, 0.99
         ],
-
         "Recall": [
             0.98, 0.84, 0.86, 0.98, 0.68,
             0.95, 0.85, 0.69, 0.96
         ],
-
         "F1-Score": [
             0.88, 0.82, 0.75, 0.96, 0.62,
             0.93, 0.79, 0.43, 0.98
         ],
+        "Support": [
+            644, 83, 779, 1452, 539,
+            22, 130, 179, 22115
+        ]
     })
 
     st.dataframe(
@@ -786,24 +979,44 @@ elif page == "Model Performance":
         hide_index=True
     )
 
-    st.markdown("### Class-wise F1-Score")
+    st.divider()
 
-    chart_data = report.set_index(
-        "Defect Class"
-    )[["F1-Score"]]
+    st.subheader("Class-wise F1-Score")
 
-    st.bar_chart(
-        chart_data,
-        y="F1-Score"
+    fig, ax = plt.subplots(figsize=(10, 4))
+
+    fig.patch.set_facecolor("#10243B")
+    ax.set_facecolor("#10243B")
+
+    ax.bar(
+        report["Defect Class"],
+        report["F1-Score"]
     )
+
+    ax.set_ylim(0, 1.05)
+    ax.set_ylabel("F1-Score", color="white")
+    ax.set_xlabel("Defect Class", color="white")
+
+    ax.tick_params(axis="x", colors="white", rotation=30)
+    ax.tick_params(axis="y", colors="white")
+
+    ax.spines["bottom"].set_color("#52677A")
+    ax.spines["left"].set_color("#52677A")
+
+    ax.grid(axis="y", alpha=0.2)
+
+    st.pyplot(fig)
+    plt.close(fig)
+
+    st.divider()
+
+    st.subheader("Confusion Matrix")
 
     confusion_path = os.path.join(
         BASE_DIR,
         "models",
         "confusion_matrix.png"
     )
-
-    st.markdown("### Confusion Matrix")
 
     if os.path.exists(confusion_path):
 
@@ -833,10 +1046,7 @@ elif page == "Model Performance":
 
 elif page == "Prediction History":
 
-    st.markdown(
-        '<div class="section-title">Prediction History</div>',
-        unsafe_allow_html=True
-    )
+    st.header("Prediction History")
 
     st.caption(
         "Predictions performed during the current dashboard session."
@@ -873,6 +1083,7 @@ elif page == "Prediction History":
         if st.button("Clear Prediction History"):
 
             st.session_state.history = []
+
             st.rerun()
 
     else:
@@ -889,74 +1100,72 @@ elif page == "Prediction History":
 
 elif page == "About Project":
 
-    st.markdown(
-        '<div class="section-title">About The Invisible Defect</div>',
-        unsafe_allow_html=True
+    st.header("About The Invisible Defect")
+
+    st.subheader(
+        "AI-Powered Semiconductor Wafer Defect Detection"
     )
 
-    st.markdown("""
-    <div class="info-card">
+    st.write(
+        "The Invisible Defect is a deep-learning-based "
+        "wafer map classification system designed to identify "
+        "semiconductor manufacturing defect patterns using "
+        "a Convolutional Neural Network."
+    )
 
-        <h3 style="color:#20D6C2;">
-        AI-Powered Semiconductor Wafer Defect Detection
-        </h3>
+    st.divider()
 
-        <p class="small-muted">
-        The Invisible Defect is a deep-learning-based wafer map
-        classification system designed to identify semiconductor
-        manufacturing defect patterns using a Convolutional Neural Network.
-        </p>
+    col1, col2 = st.columns(2)
 
-        <h4 style="color:#20D6C2;">Technology Stack</h4>
+    with col1:
 
-        <p class="small-muted">
-        Python · PyTorch · CNN · NumPy · Matplotlib · Streamlit
-        </p>
+        with st.container(border=True):
 
-        <h4 style="color:#20D6C2;">Dataset</h4>
+            st.subheader("Technology Stack")
 
-        <p class="small-muted">
-        WM-811K wafer map dataset
-        </p>
+            st.write("Python")
+            st.write("PyTorch")
+            st.write("Convolutional Neural Network")
+            st.write("NumPy")
+            st.write("Pandas")
+            st.write("Matplotlib")
+            st.write("Streamlit")
 
-        <h4 style="color:#20D6C2;">Model Configuration</h4>
+    with col2:
 
-        <p class="small-muted">
-        Input dimensions: 64 × 64<br>
-        Image type: Grayscale<br>
-        Output categories: 9<br>
-        Evaluation accuracy: 94.97%
-        </p>
+        with st.container(border=True):
 
-    </div>
-    """, unsafe_allow_html=True)
+            st.subheader("Dataset")
 
-    st.markdown("")
+            st.write("WM-811K wafer map dataset")
+
+            st.subheader("Model Configuration")
+
+            st.write("Input dimensions: 64 × 64")
+            st.write("Image type: Grayscale")
+            st.write("Output categories: 9")
+            st.write("Evaluation accuracy: 94.97%")
+
+    st.divider()
 
     st.success(
-        "THE INVISIBLE DEFECT | Detecting hidden wafer patterns through AI."
+        "THE INVISIBLE DEFECT | "
+        "Detecting hidden wafer patterns through AI."
     )
 
 
-# --------------------------------------------------
+# ==================================================
 # FOOTER
-# --------------------------------------------------
+# ==================================================
 
 st.divider()
 
-st.markdown(
-    """
-<div style="text-align:center; padding:12px;">
-<div style="color:#20D6C2;font-weight:800;letter-spacing:2px;">
-THE INVISIBLE DEFECT
-</div>
-<div style="color:#8299AD;font-size:12px;margin-top:6px;">
-CNN-BASED SEMICONDUCTOR WAFER MAP CLASSIFICATION
-</div>
-<div style="color:#536B80;font-size:11px;margin-top:5px;">
-AI • DEEP LEARNING • DEFECT INTELLIGENCE
-</div>
-</div>
-""",
-    unsafe_allow_html=True
+st.markdown("### THE INVISIBLE DEFECT")
+
+st.caption(
+    "CNN-BASED SEMICONDUCTOR WAFER MAP CLASSIFICATION"
+)
+
+st.caption(
+    "AI • DEEP LEARNING • DEFECT INTELLIGENCE"
 )
